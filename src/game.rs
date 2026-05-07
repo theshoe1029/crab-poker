@@ -1,5 +1,9 @@
 use std::{collections::HashMap, hash::Hash};
 
+use itertools::Itertools;
+
+use crate::OmahaHand;
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Suit {
@@ -27,7 +31,7 @@ pub enum Rank {
     Ace,
 }
 
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct Card {
     pub(crate) rank: Rank,
     pub(crate) suit: Suit,
@@ -114,6 +118,43 @@ impl std::str::FromStr for Board {
     }
 }
 
+impl Board {
+    pub fn get_combinations(&self, deck: &Vec<Card>) -> Vec<Board> {
+        let cards_left = 5 - self.cards.len();
+        return deck
+            .iter()
+            .combinations(cards_left)
+            .map(|c| self.update_board(c))
+            .collect();
+    }
+
+    pub fn update_board(&self, cards: Vec<&Card>) -> Board {
+        let mut new_cards = self.cards.clone();
+        let mut new_suit_count = self.suit_count.clone();
+        let mut new_card_count = self.card_count.clone();
+        let mut new_rank_mask = self.rank_mask;
+
+        for c in cards {
+            let card = c.clone();
+            let suit = card.suit as usize;
+            let rank = card.rank as usize;
+
+            new_cards.push(card);
+            let count = new_card_count.entry(card.rank).or_insert(0);
+            *count += 1;
+            new_rank_mask |= 1 << rank;
+            new_suit_count[suit] += 1;
+        }
+
+        Board {
+            cards: new_cards,
+            suit_count: new_suit_count,
+            card_count: new_card_count,
+            rank_mask: new_rank_mask,
+        }
+    }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum HandType {
@@ -130,8 +171,8 @@ pub enum HandType {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct HandRank {
-    hand_type: HandType,
-    tie_break: Vec<Rank>,
+    pub(crate) hand_type: HandType,
+    pub(crate) tie_break: Vec<Rank>,
 }
 
 impl HandRank {
@@ -158,5 +199,64 @@ impl PartialOrd for HandRank {
 }
 
 pub trait Hand {
+    fn get_cards(&self) -> Vec<Card>;
     fn eval(&self, board: &Board) -> Result<HandRank, String>;
+}
+
+#[derive(Debug)]
+pub struct Game<T: Hand> {
+    players: Vec<T>,
+    board: Board,
+    deck: Vec<Card>,
+}
+
+impl Game<OmahaHand> {
+    pub fn new(players: Vec<OmahaHand>, board: Board) -> Self {
+        let player_cards: Vec<Card> = players.iter().flat_map(|oh| oh.get_cards()).collect();
+        let mut deck: Vec<Card> = Vec::new();
+
+        for suit in vec![Suit::Spades, Suit::Diamonds, Suit::Hearts, Suit::Clubs] {
+            for rank in vec![
+                Rank::Two,
+                Rank::Three,
+                Rank::Four,
+                Rank::Five,
+                Rank::Six,
+                Rank::Seven,
+                Rank::Eight,
+                Rank::Nine,
+                Rank::Ten,
+                Rank::Jack,
+                Rank::Queen,
+                Rank::King,
+                Rank::Ace,
+            ] {
+                let card = Card { suit, rank };
+                if !player_cards.contains(&card) && !board.cards.contains(&card) {
+                    deck.push(card);
+                }
+            }
+        }
+        Game {
+            players,
+            board,
+            deck,
+        }
+    }
+
+    pub fn eq_calc(&self) -> Vec<f64> {
+        let mut eq: Vec<f64> = Vec::new();
+        for _i in 0..self.players.len() {
+            eq.push(0.0);
+        }
+
+        let combos = self.board.get_combinations(&self.deck);
+        let n_combos = combos.len() as f64;
+        for board in combos {
+            if let Some(i_win) = self.players.iter().map(|h| h.eval(&board)).position_max() {
+                eq[i_win] += 1.0;
+            }
+        }
+        return eq.iter().map(|v| v / n_combos).collect();
+    }
 }

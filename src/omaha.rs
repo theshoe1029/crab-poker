@@ -23,6 +23,10 @@ impl std::str::FromStr for OmahaHand {
 }
 
 impl Hand for OmahaHand {
+    fn get_cards(&self) -> Vec<Card> {
+        return self.cards.clone();
+    }
+
     fn eval(&self, board: &Board) -> Result<HandRank, String> {
         match self
             .cards
