@@ -12,4 +12,6 @@ python = ["dep:pyo3"]
 
 [dependencies]
 itertools = "0.14.0"
+
 pyo3 = { version = "0.23", features = ["extension-module"], optional = true }
+rand = "0.10.1"
