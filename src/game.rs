@@ -1,6 +1,8 @@
 use std::hash::Hash;
 
-use crate::math::nCr;
+use itertools::Itertools;
+
+use crate::evaluate::evaluate_high;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[repr(i32)]
@@ -92,17 +94,19 @@ impl Card {
     }
 }
 
+pub fn encode_cards(cards: Vec<&Card>) -> u64 {
+    return cards.iter().fold(0u64, |acc, c| acc | c.encode());
+}
+
 pub struct Deck {
-    pub cards: [Card; CARD_COUNT],
-    pub pos: usize,
+    cards: Vec<Card>,
 }
 
 impl Deck {
-    pub fn new(known: Vec<Card>) -> Deck {
+    pub fn new(known: Vec<Card>) -> Self {
         let known_mask: u64 = known.iter().fold(0u64, |acc, c| acc | c.encode());
 
-        let mut cards = [EMPTY_CARD; 52];
-        let mut pos = 0;
+        let mut cards = Vec::with_capacity(52 - known.len());
         for suit in [Suit::Spades, Suit::Diamonds, Suit::Hearts, Suit::Clubs] {
             for rank in [
                 Rank::Two,
@@ -121,33 +125,18 @@ impl Deck {
             ] {
                 let card = Card { suit, rank };
                 if known_mask & card.encode() == 0 {
-                    cards[pos] = Card { suit, rank };
-                    pos += 1;
+                    cards.push(Card { suit, rank });
                 }
             }
         }
-        return Deck { cards, pos };
-    }
-
-    pub fn draw(&mut self) -> Card {
-        let i = rand::random_range(0..self.pos);
-        return self.remove(i);
-    }
-
-    pub fn remove(&mut self, idx: usize) -> Card {
-        let card = self.cards[idx];
-        for i in idx + 1..self.pos {
-            self.cards[i - 1] = self.cards[i];
-        }
-        self.cards[idx] = EMPTY_CARD;
-        self.pos -= 1;
-        return card;
+        return Deck { cards };
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Hand {
-    cards: Vec<Card>,
+    pub cards: Vec<Card>,
+    pub combos: Vec<u64>,
 }
 
 impl std::str::FromStr for Hand {
@@ -164,6 +153,98 @@ impl std::str::FromStr for Hand {
             }
         }
 
-        Ok(Hand { cards: cards })
+        let combos = cards
+            .iter()
+            .combinations(2)
+            .map(|combo| encode_cards(combo))
+            .collect();
+
+        Ok(Hand { cards, combos })
+    }
+}
+
+const BOARD_TRIPLES: [[usize; 3]; 10] = [
+    [0, 1, 2],
+    [0, 1, 3],
+    [0, 1, 4],
+    [0, 2, 3],
+    [0, 2, 4],
+    [0, 3, 4],
+    [1, 2, 3],
+    [1, 2, 4],
+    [1, 3, 4],
+    [2, 3, 4],
+];
+
+pub struct Game {
+    hands: Vec<Hand>,
+    deck: Deck,
+    board_count: usize,
+}
+
+impl Game {
+    pub fn new(hands: Vec<Hand>, board: Vec<Card>) -> Self {
+        let known_cards: Vec<Card> = hands.iter().map(|h| h.cards.clone()).flatten().collect();
+        let board_count = board.len();
+        let deck = Deck::new(known_cards.into_iter().chain(board).collect());
+        return Game {
+            hands,
+            deck,
+            board_count,
+        };
+    }
+
+    pub fn eq_calc(&self) -> Vec<f64> {
+        let mut results = vec![0.0; self.hands.len()];
+        let mut board_count: f64 = 0.0;
+        for board in self.deck.cards[..self.deck.cards.len()]
+            .iter()
+            .combinations(5 - self.board_count)
+        {
+            let mut encoded = [0u64; 5];
+            for (i, card) in board.iter().enumerate() {
+                encoded[i] = card.encode();
+            }
+            let mut board_masks = [0u64; 10];
+            for (i, triple) in BOARD_TRIPLES.iter().enumerate() {
+                board_masks[i] = encoded[triple[0]] | encoded[triple[1]] | encoded[triple[2]];
+            }
+
+            let mut evals = Vec::with_capacity(self.hands.len());
+            let mut overall_max = 0;
+            let mut shares = 0.0;
+            let mut winner = 0;
+            for i in 0..self.hands.len() {
+                let mut best = 0;
+                for &board_mask in &board_masks {
+                    for &combo in &self.hands[i].combos {
+                        best = best.max(evaluate_high(board_mask | combo));
+                    }
+                }
+                evals.push(best);
+
+                if best > overall_max {
+                    overall_max = best;
+                    shares = 1.0;
+                    winner = i;
+                } else if best == overall_max {
+                    shares += 1.0;
+                }
+            }
+
+            if shares == 1.0 {
+                results[winner] += 1.0;
+            } else {
+                for i in 0..evals.len() {
+                    if evals[i] == overall_max {
+                        results[i] += 1.0 / shares;
+                    }
+                }
+            }
+
+            board_count += 1.0;
+        }
+
+        return results.iter().map(|s| s / board_count).collect();
     }
 }
