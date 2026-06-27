@@ -1,7 +1,5 @@
 use std::hash::Hash;
 
-use itertools::Itertools;
-
 use crate::evaluate::evaluate_high;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -153,11 +151,12 @@ impl std::str::FromStr for Hand {
             }
         }
 
-        let combos = cards
-            .iter()
-            .combinations(2)
-            .map(|combo| encode_cards(combo))
-            .collect();
+        let mut combos = Vec::with_capacity(cards.len() * cards.len() / 2);
+        for i in 0..cards.len() {
+            for j in (i + 1)..cards.len() {
+                combos.push(cards[i].encode() | cards[j].encode());
+            }
+        }
 
         Ok(Hand { cards, combos })
     }
@@ -197,20 +196,28 @@ impl Game {
     pub fn eq_calc(&self) -> Vec<f64> {
         let mut results = vec![0.0; self.hands.len()];
         let mut board_count: f64 = 0.0;
-        for board in self.deck.cards[..self.deck.cards.len()]
-            .iter()
-            .combinations(5 - self.board_count)
-        {
+
+        // Pre-encode the deck once so the hot loop only does index lookups.
+        let deck: Vec<u64> = self.deck.cards.iter().map(|c| c.encode()).collect();
+        let n = deck.len();
+        let k = 5 - self.board_count;
+
+        // Reused across board iterations to avoid per-board heap allocation.
+        let mut evals = vec![0; self.hands.len()];
+
+        // Allocation-free iteration over every k-card combination of deck
+        // indices (odometer), replacing itertools' allocating `combinations`.
+        let mut idx: Vec<usize> = (0..k).collect();
+        loop {
             let mut encoded = [0u64; 5];
-            for (i, card) in board.iter().enumerate() {
-                encoded[i] = card.encode();
+            for i in 0..k {
+                encoded[i] = deck[idx[i]];
             }
             let mut board_masks = [0u64; 10];
             for (i, triple) in BOARD_TRIPLES.iter().enumerate() {
                 board_masks[i] = encoded[triple[0]] | encoded[triple[1]] | encoded[triple[2]];
             }
 
-            let mut evals = Vec::with_capacity(self.hands.len());
             let mut overall_max = 0;
             let mut shares = 0.0;
             let mut winner = 0;
@@ -221,7 +228,7 @@ impl Game {
                         best = best.max(evaluate_high(board_mask | combo));
                     }
                 }
-                evals.push(best);
+                evals[i] = best;
 
                 if best > overall_max {
                     overall_max = best;
@@ -243,6 +250,22 @@ impl Game {
             }
 
             board_count += 1.0;
+
+            // Advance the odometer to the next combination, or stop.
+            if k == 0 {
+                break;
+            }
+            let mut p = k - 1;
+            while idx[p] == n - k + p {
+                if p == 0 {
+                    return results.iter().map(|s| s / board_count).collect();
+                }
+                p -= 1;
+            }
+            idx[p] += 1;
+            for i in (p + 1)..k {
+                idx[i] = idx[i - 1] + 1;
+            }
         }
 
         return results.iter().map(|s| s / board_count).collect();

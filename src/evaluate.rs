@@ -21,6 +21,7 @@ const VSHIFT: i32 = 24;
 const MAJOR_SHIFT: i32 = 20;
 const MINOR_SHIFT: i32 = 16;
 
+#[inline]
 pub fn evaluate_high(hand: u64) -> i32 {
     let clubs = ((hand >> (0) * RANK_COUNT) as i32) & 0x1FFF;
     let diamonds = ((hand >> (1) * RANK_COUNT) as i32) & 0x1FFF;
