@@ -30,25 +30,25 @@ const TBL_SIZE: usize = 8192;
 
 // Lookup tables (generated, equal to the Rust constants). Boxed so the ~196 KB
 // of tables live on the heap rather than the stack.
-struct Tables {
-    n: Box<[i32]>,  // popcount of the rank mask
-    tr: Box<[i32]>, // index of the top (highest) set rank bit, -1 if none
-    br: Box<[i32]>, // index of the bottom (lowest) set rank bit, -1 if none
-    t5: Box<[i32]>, // mask of the top five set rank bits
-    t3: Box<[i32]>, // mask of the top three set rank bits
-    st: Box<[i32]>, // straight: high rank of the best 5-in-a-row, else 0
+struct Tables<const N: usize> {
+    n: [i32; N],  // popcount of the rank mask
+    tr: [i32; N], // index of the top (highest) set rank bit, -1 if none
+    br: [i32; N], // index of the bottom (lowest) set rank bit, -1 if none
+    t5: [i32; N], // mask of the top five set rank bits
+    t3: [i32; N], // mask of the top three set rank bits
+    st: [i32; N], // straight: high rank of the best 5-in-a-row, else 0
 }
 
-impl Tables {
+impl<const N: usize> Tables<N> {
     fn build() -> Self {
-        let mut n = vec![0i32; TBL_SIZE];
-        let mut tr = vec![0i32; TBL_SIZE];
-        let mut br = vec![0i32; TBL_SIZE];
-        let mut t5 = vec![0i32; TBL_SIZE];
-        let mut t3 = vec![0i32; TBL_SIZE];
-        let mut st = vec![0i32; TBL_SIZE];
+        let mut n = [0i32; N];
+        let mut tr = [0i32; N];
+        let mut br = [0i32; N];
+        let mut t5 = [0i32; N];
+        let mut t3 = [0i32; N];
+        let mut st = [0i32; N];
 
-        for m in 0..TBL_SIZE {
+        for m in 0..N {
             let mu = m as u32;
             n[m] = mu.count_ones() as i32;
             if m != 0 {
@@ -95,12 +95,12 @@ impl Tables {
         }
 
         Tables {
-            n: n.into_boxed_slice(),
-            tr: tr.into_boxed_slice(),
-            br: br.into_boxed_slice(),
-            t5: t5.into_boxed_slice(),
-            t3: t3.into_boxed_slice(),
-            st: st.into_boxed_slice(),
+            n,
+            tr,
+            br,
+            t5,
+            t3,
+            st,
         }
     }
 }
@@ -113,8 +113,7 @@ macro_rules! at {
     };
 }
 
-#[inline]
-fn evaluate_high(t: &Tables, hand: u64) -> i32 {
+fn evaluate_high<const N: usize>(t: &Tables<N>, hand: u64) -> i32 {
     let clubs = (hand as i32) & 0x1FFF;
     let diamonds = ((hand >> 13) as i32) & 0x1FFF;
     let hearts = ((hand >> 26) as i32) & 0x1FFF;
@@ -129,28 +128,26 @@ fn evaluate_high(t: &Tables, hand: u64) -> i32 {
     let n_spades = at!(t.n, spades);
 
     if at!(t.n, irank) >= 5 {
-        let mut sranks = 0;
-        let mut suit_index = -1;
-        if n_clubs >= 5 {
-            suit_index = 0;
-            sranks = clubs;
-        } else if n_diamonds >= 5 {
-            suit_index = 1;
-            sranks = diamonds;
-        } else if n_hearts >= 5 {
-            suit_index = 2;
-            sranks = hearts;
-        } else if n_spades >= 5 {
-            suit_index = 3;
-            sranks = spades;
-        }
-        if suit_index >= 0 {
+        let is_club_flush = (n_clubs >= 5) as i32;
+        let is_diamond_flush = (n_diamonds >= 5) as i32;
+        let is_heart_flush = (n_hearts >= 5) as i32;
+        let is_spade_flush = (n_spades >= 5) as i32;
+
+        let has_flush = is_club_flush | is_diamond_flush | is_heart_flush | is_spade_flush;
+
+        if has_flush != 0 {
+            let sranks = (clubs * is_club_flush)
+                | (diamonds * is_diamond_flush)
+                | (hearts * is_heart_flush)
+                | (spades * is_spade_flush);
+
             let strval = at!(t.st, sranks);
             if strval > 0 {
                 return (STRAIGHT_FLUSH << VSHIFT) ^ (strval << MAJOR_SHIFT);
             }
             return (FLUSH << VSHIFT) ^ at!(t.t5, sranks);
         }
+
         let strval = at!(t.st, rankmask);
         if strval > 0 {
             return (STRAIGHT << VSHIFT) ^ (strval << MAJOR_SHIFT);
@@ -160,81 +157,88 @@ fn evaluate_high(t: &Tables, hand: u64) -> i32 {
     let ncards = n_clubs + n_diamonds + n_hearts + n_spades;
     let ndups = ncards - at!(t.n, irank);
 
+    let two_mask = rankmask ^ (clubs ^ diamonds ^ hearts ^ spades);
+
     if ndups == 0 {
-        (NO_PAIR << VSHIFT) ^ at!(t.t5, irank)
-    } else if ndups == 1 {
-        let two_mask = rankmask ^ (clubs ^ diamonds ^ hearts ^ spades);
+        return (NO_PAIR << VSHIFT) ^ at!(t.t5, irank);
+    }
+
+    if ndups == 1 {
         let topind = at!(t.tr, two_mask);
         let kickers = at!(t.t3, rankmask ^ (0x01 << topind));
-        (ONE_PAIR << VSHIFT) ^ (topind << MAJOR_SHIFT) ^ kickers
-    } else if ndups == 2 {
-        let two_mask = rankmask ^ (clubs ^ diamonds ^ hearts ^ spades);
+        return (ONE_PAIR << VSHIFT) ^ (topind << MAJOR_SHIFT) ^ kickers;
+    }
+
+    if ndups == 2 {
         if two_mask > 0 {
             let topind = at!(t.tr, two_mask);
             let botind = at!(t.br, two_mask);
             let kicker = at!(t.tr, rankmask ^ two_mask);
-            if kicker >= 0 {
-                return (TWO_PAIR << VSHIFT)
-                    ^ (topind << MAJOR_SHIFT)
-                    ^ (botind << MINOR_SHIFT)
-                    ^ (0x01 << kicker);
-            }
-            (TWO_PAIR << VSHIFT) ^ (topind << MAJOR_SHIFT) ^ (botind << MINOR_SHIFT)
-        } else {
-            let three_mask =
-                ((clubs & diamonds) | (hearts & spades)) & ((clubs & hearts) | (diamonds & spades));
-            let topind = at!(t.tr, three_mask);
-            let kickers = rankmask ^ (0x01 << topind);
-            let mut kbits = 0;
-            if kickers > 0 {
-                kbits = 0x01 << at!(t.tr, kickers);
-            }
-            if kbits >= 0 && (kickers ^ kbits) > 0 {
-                kbits ^= 0x01 << at!(t.tr, kickers ^ kbits);
-            }
-            (THREE_OF_A_KIND << VSHIFT) ^ (topind << MAJOR_SHIFT) ^ kbits
-        }
-    } else {
-        let four_mask = clubs & diamonds & hearts & spades;
-        if four_mask > 0 {
-            let topind = at!(t.tr, four_mask);
-            let kicker = at!(t.tr, rankmask ^ (0x01 << topind));
-            if kicker >= 0 {
-                return (FOUR_OF_A_KIND << VSHIFT) ^ (topind << MAJOR_SHIFT) ^ (0x01 << kicker);
-            }
-            return (FOUR_OF_A_KIND << VSHIFT) ^ (topind << MAJOR_SHIFT);
-        }
 
-        let two_mask = rankmask ^ (clubs ^ diamonds ^ hearts ^ spades);
-        if at!(t.n, two_mask) != ndups {
-            let three_mask =
-                ((clubs & diamonds) | (hearts & spades)) & ((clubs & hearts) | (diamonds & spades));
-            let topind = at!(t.tr, three_mask);
-            if two_mask > 0 {
-                let botind = at!(t.tr, two_mask);
-                return (FULL_HOUSE << VSHIFT) ^ (topind << MAJOR_SHIFT) ^ (botind << MINOR_SHIFT);
-            }
-            let botind = at!(t.tr, three_mask ^ (0x01 << topind));
-            return (FULL_HOUSE << VSHIFT) ^ (topind << MAJOR_SHIFT) ^ (botind << MINOR_SHIFT);
-        }
-
-        let topind = at!(t.tr, two_mask);
-        let botind = at!(t.tr, two_mask ^ (0x01 << topind));
-        let kicker = at!(t.tr, rankmask ^ (0x01 << topind) ^ (0x01 << botind));
-        if kicker >= 0 {
-            (TWO_PAIR << VSHIFT)
+            // Branchless extraction of kicker bit mask
+            let kicker_bit = (0x01 << kicker) & !(kicker >> 31);
+            return (TWO_PAIR << VSHIFT)
                 ^ (topind << MAJOR_SHIFT)
                 ^ (botind << MINOR_SHIFT)
-                ^ (0x01 << kicker)
-        } else {
-            (TWO_PAIR << VSHIFT) ^ (topind << MAJOR_SHIFT) ^ (botind << MINOR_SHIFT)
+                ^ kicker_bit;
         }
+
+        // Inside ndups == 2, else means it's exactly Three of a Kind
+        let three_mask =
+            ((clubs & diamonds) | (hearts & spades)) & ((clubs & hearts) | (diamonds & spades));
+        let topind = at!(t.tr, three_mask);
+        let kickers = rankmask ^ (0x01 << topind);
+
+        let mut kbits = 0;
+        if kickers > 0 {
+            let k1 = at!(t.tr, kickers);
+            kbits = (0x01 << k1) & !(k1 >> 31);
+        }
+
+        let rem_kickers = kickers ^ kbits;
+        if kbits >= 0 && rem_kickers > 0 {
+            let k2 = at!(t.tr, rem_kickers);
+            kbits ^= (0x01 << k2) & !(k2 >> 31);
+        }
+        return (THREE_OF_A_KIND << VSHIFT) ^ (topind << MAJOR_SHIFT) ^ kbits;
     }
+
+    // ndups >= 3 (Four of a Kind, Full House, or alternative Two Pairs)
+    let four_mask = clubs & diamonds & hearts & spades;
+    if four_mask > 0 {
+        let topind = at!(t.tr, four_mask);
+        let kicker = at!(t.tr, rankmask ^ (0x01 << topind));
+        let kicker_bit = (0x01 << kicker) & !(kicker >> 31);
+        return (FOUR_OF_A_KIND << VSHIFT) ^ (topind << MAJOR_SHIFT) ^ kicker_bit;
+    }
+
+    let three_mask =
+        ((clubs & diamonds) | (hearts & spades)) & ((clubs & hearts) | (diamonds & spades));
+
+    if at!(t.n, two_mask) != ndups {
+        let topind = at!(t.tr, three_mask);
+
+        // Branchless conditional selection of botind based on (two_mask > 0)
+        let mask_gt_zero = (two_mask > 0) as i32;
+        let alt_index = three_mask ^ (0x01 << topind);
+        let lookup_index = (two_mask * mask_gt_zero) | (alt_index * (1 - mask_gt_zero));
+        let botind = at!(t.tr, lookup_index);
+
+        return (FULL_HOUSE << VSHIFT) ^ (topind << MAJOR_SHIFT) ^ (botind << MINOR_SHIFT);
+    }
+
+    // Default Fallback: Remaining Two Pair evaluation
+    let topind = at!(t.tr, two_mask);
+    let botind = at!(t.tr, two_mask ^ (0x01 << topind));
+    let kicker = at!(t.tr, rankmask ^ (0x01 << topind) ^ (0x01 << botind));
+    let kicker_bit = (0x01 << kicker) & !(kicker >> 31);
+
+    (TWO_PAIR << VSHIFT) ^ (topind << MAJOR_SHIFT) ^ (botind << MINOR_SHIFT) ^ kicker_bit
 }
 
 // card / hand parsing
 fn rank_of(c: u8) -> i32 {
-    match c.to_ascii_uppercase() {
+    match c {
         b'2' => 0,
         b'3' => 1,
         b'4' => 2,
@@ -243,21 +247,21 @@ fn rank_of(c: u8) -> i32 {
         b'7' => 5,
         b'8' => 6,
         b'9' => 7,
-        b'T' => 8,
-        b'J' => 9,
-        b'Q' => 10,
-        b'K' => 11,
-        b'A' => 12,
+        b'T' | b't' => 8,
+        b'J' | b'j' => 9,
+        b'Q' | b'q' => 10,
+        b'K' | b'k' => 11,
+        b'A' | b'a' => 12,
         _ => -1,
     }
 }
 
 fn suit_of(c: u8) -> i32 {
-    match c.to_ascii_lowercase() {
-        b'c' => 0,
-        b'd' => 1,
-        b'h' => 2,
-        b's' => 3,
+    match c {
+        b'c' | b'C' => 0,
+        b'd' | b'D' => 1,
+        b'h' | b'H' => 2,
+        b's' | b'S' => 3,
         _ => -1,
     }
 }
@@ -311,7 +315,7 @@ fn build_deck(known: u64) -> Vec<u64> {
     deck
 }
 
-fn eq_calc(t: &Tables, hands: &[Vec<u64>], board: &[u64]) -> Vec<f64> {
+fn eq_calc<const N: usize>(t: &Tables<N>, hands: &[Vec<u64>], board: &[u64]) -> Vec<f64> {
     let mut known = 0u64;
     let combos: Vec<Vec<u64>> = hands
         .iter()
@@ -418,7 +422,7 @@ fn main() {
         std::process::exit(1);
     }
 
-    let tables = Tables::build();
+    let tables = Tables::<TBL_SIZE>::build();
 
     let hands: Vec<Vec<u64>> = args.iter().map(|a| parse_cards(a)).collect();
     let board = if board_str.is_empty() {

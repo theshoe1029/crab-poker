@@ -24,28 +24,13 @@ run_scenario() {
   echo "$name  (hands: ${hands[*]})  x${ITERS} runs"
   echo "--------------------------------------------------------------"
 
-  bench "Rust  " ./eq_calc_rust "${hands[@]}"
-  bench "C     " ./eq_calc_c    "${hands[@]}"
-  bench "C++   " ./eq_calc_cpp  "${hands[@]}"
-  bench "Go    " ./eq_calc_go   "${hands[@]}"
-  bench "Cython" ./eq_calc_cy   "${hands[@]}"
+  hyperfine "./eq_calc_rust ${hands[*]}" --warmup 3
+  hyperfine  "./eq_calc_c ${hands[*]}" --warmup 3
+  hyperfine  "./eq_calc_cpp ${hands[*]}" --warmup 3
+  hyperfine  "./eq_calc_go ${hands[*]}" --warmup 3
+  hyperfine "./eq_calc_cy ${hands[*]}" --warmup 3
   # bench "Python" python3 eq_calc.py "${hands[@]}" - python is 100x slower
-  echo
-}
-
-# bench <label> <command...> : run command ITERS times, time it, print result.
-bench() {
-  local label="$1"; shift
-  local result=""
-  local start end
-  start=$(python3 -c 'import time; print(time.time())')
-  for ((i = 0; i < ITERS; i++)); do
-    result=$("$@")
-  done
-  end=$(python3 -c 'import time; print(time.time())')
-  local avg
-  avg=$(python3 -c "print(f'{($end - $start)/$ITERS:.4f}')")
-  printf "  %s  avg %8ss/run   %s\n" "$label" "$avg" "$result"
+  echo "--------------------------------------------------------------"
 }
 
 run_scenario "4-card PLO, 1v1"   "AsAhKsKh"     "QcQdJcJd"

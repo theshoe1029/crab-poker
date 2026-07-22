@@ -6,8 +6,8 @@ CFLAGS    ?= -O3 -std=c11
 CXX       ?= c++
 CXXFLAGS  ?= -O3 -std=c++17
 RUSTC     ?= rustc
-RUSTFLAGS ?= -C opt-level=3 -C codegen-units=1
-CYTHON    ?= python3 -m cython
+CYTHON    ?= cython
+RUSTFLAGS ?= -C opt-level=3 -C codegen-units=1 -C debuginfo=0 -C panic=abort -C strip=symbols -C target-cpu=native
 PYCFLAGS  := $(shell python3-config --embed --cflags)
 PYLDFLAGS := $(shell python3-config --embed --ldflags)
 
@@ -34,6 +34,6 @@ eq_calc_cy: eq_calc.pyx
 	$(CC) -O3 $(PYCFLAGS) -o $@ eq_calc_cy.c $(PYLDFLAGS)
 
 clean:
-	rm -f eq_calc_c eq_calc_cpp eq_calc_go eq_calc_rust eq_calc_cy eq_calc_cy.c
+	rm -f eq_calc_c eq_calc_cpp eq_calc_go eq_calc_rust eq_calc_cy.c
 
 .PHONY: all clean

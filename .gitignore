@@ -1,1 +1,8 @@
 /target
+performance-test/eq_calc_c
+performance-test/eq_calc_cpp
+performance-test/eq_calc_go
+performance-test/eq_calc_cy
+performance-test/eq_calc_cy.c
+performance-test/eq_calc_rust
+performance-test/eq_calc_cy.dSYM/
